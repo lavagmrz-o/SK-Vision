@@ -14,7 +14,16 @@
 :root{--acc:#5ee0ff;--glass:rgba(18,20,28,.78);--ink:#f4f7ff}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
-#cam,#env,#gl,#fx,#hands{position:fixed;inset:0;width:100%;height:100%}
+#cam,#env,#gl,#fx,#hands,#camR,#envR,#fxR,#handsR{position:fixed;inset:0;width:100%;height:100%}
+#camR,#envR,#fxR,#handsR,#worldRight{display:none}
+#worldRight{position:fixed;inset:0;z-index:2;pointer-events:none}
+body.vr-mode #cam,body.vr-mode #env,body.vr-mode #fx,body.vr-mode #hands{width:50%;}
+body.vr-mode #camR,body.vr-mode #envR,body.vr-mode #fxR,body.vr-mode #handsR{display:block;left:50%;width:50%;}
+body.vr-mode #world{width:50%;}
+body.vr-mode #worldRight{display:block;left:50%;width:50%;}
+body.vr-mode #worldRight>div{pointer-events:none}
+body.vr-mode #env{display:block}
+body.vr-mode #gl{width:100%;height:100%;}
 #cam{object-fit:cover;transition:opacity .5s}
 #env{display:none}
 #gl,#fx,#hands{pointer-events:none}
@@ -105,11 +114,12 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 </head>
 <body>
 <video id="cam" playsinline muted autoplay></video>
-<canvas id="env"></canvas>
+<video id="camR" playsinline muted autoplay></video>
+<canvas id="env"></canvas><canvas id="envR"></canvas>
 <canvas id="gl"></canvas>
-<div id="world"></div>
-<canvas id="fx"></canvas>
-<canvas id="hands"></canvas>
+<div id="world"></div><div id="worldRight"></div>
+<canvas id="fx"></canvas><canvas id="fxR"></canvas>
+<canvas id="hands"></canvas><canvas id="handsR"></canvas>
 
 <div id="hud">
   <div id="chip"><i id="dot"></i><span id="chipT">Starting…</span></div>
@@ -129,6 +139,8 @@ button.sel{border-color:var(--acc);color:var(--acc)}
   <div id="menu" hidden>
     <h3>Play</h3>
     <div class="row"><button data-act="draw">Air draw</button><button data-act="game">Pop game</button><button data-act="obj">Add 3D object</button><button data-act="stHere">Stocks</button></div>
+    <h3>Headset</h3>
+    <div class="row"><button data-act="vrMode" id="vrB">Enable VR split-screen</button></div>
     <h3>World</h3>
     <div class="row"><button data-act="room" id="bRoom" class="sel">My room</button><button data-act="space" id="bSpace">Space</button></div>
     <h3>PS5 cast</h3>
@@ -179,15 +191,32 @@ const UP = new THREE.Vector3(0, 1, 0);
 const camera = new THREE.PerspectiveCamera(66, W / H, 1, 20000);
 const scene = new THREE.Scene(), glScene = new THREE.Scene();
 const css = new CSS3DRenderer(); $('#world').appendChild(css.domElement);
+const cssR = new CSS3DRenderer(); $('#worldRight').appendChild(cssR.domElement);
+let vrMode = false;
+const eyeL = camera.clone(), eyeR = camera.clone();
+function updateEyeCameras(){
+  eyeL.copy(camera); eyeR.copy(camera);
+  eyeL.setViewOffset(W, H, 0, 0, W / 2, H); eyeR.setViewOffset(W, H, W / 2, 0, W / 2, H);
+  eyeL.position.add(new THREE.Vector3(-0.032, 0, 0).applyQuaternion(camera.quaternion));
+  eyeR.position.add(new THREE.Vector3(0.032, 0, 0).applyQuaternion(camera.quaternion));
+  eyeL.updateMatrixWorld(); eyeR.updateMatrixWorld();
+}
+function setVR(on){
+  vrMode = !!on; document.body.classList.toggle('vr-mode', vrMode);
+  $('#camR').srcObject = vrMode ? cam.srcObject : null;
+  $('#vrB').textContent = vrMode ? 'Exit VR split-screen' : 'Enable VR split-screen';
+  resize(); toast(vrMode ? 'VR split-screen on. Insert phone into headset; use landscape orientation.' : 'VR split-screen off');
+}
 const gl = new THREE.WebGLRenderer({canvas: $('#gl'), alpha: true, antialias: true});
 gl.setPixelRatio(DPR); gl.setClearColor(0x000000, 0);
 glScene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(800, 1600, 900); glScene.add(sun);
 function resize(){
   W = innerWidth; H = innerHeight;
-  camera.aspect = W / H; camera.updateProjectionMatrix();
-  css.setSize(W, H); gl.setSize(W, H, false);
-  for (const c of [hc, env, fxc]){ c.width = W * DPR; c.height = H * DPR; }
+  camera.aspect = (vrMode ? W / 2 : W) / H; camera.updateProjectionMatrix();
+  css.setSize(vrMode ? W / 2 : W, H); cssR.setSize(W / 2, H); gl.setSize(W, H, false);
+  for (const c of [hc, env, fxc, $('#envR'), $('#fxR'), $('#handsR')]){ c.width = (vrMode && [$('#envR'), $('#fxR'), $('#handsR')].includes(c) ? W / 2 : W) * DPR; c.height = H * DPR; }
+  for (const c of [$('#envR'), $('#fxR'), $('#handsR')]) c.getContext('2d').setTransform(DPR, 0, 0, DPR, 0, 0);
   for (const x of [hx, ex, fx]) x.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
 addEventListener('resize', resize); resize();
@@ -630,6 +659,7 @@ function toggleMenu(v){ menu.hidden = v === undefined ? !menu.hidden : !v; }
 let toastT;
 function toast(t){ const el = $('#toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => el.style.opacity = 0, 2200); }
 const acts = {
+  vrMode: () => setVR(!vrMode),
   menu: () => toggleMenu(), close: () => toggleMenu(false),
   play: () => ytCmd(ytState === 1 ? 'pauseVideo' : 'playVideo'),
   back: () => ytCmd('seekTo', [Math.max(0, ytTime - 10), true]),
@@ -1028,7 +1058,14 @@ function loop(now){
   updGame(dt, tips); animObjects(dt, now / 1000);
   if (world === 'space') drawEnv();
   drawFx(dt);
-  gl.render(glScene, camera); if (!flatO) css.render(scene, camera);
+  if (vrMode && !flatO){
+    updateEyeCameras(); css.render(scene, eyeL); cssR.render(scene, eyeR);
+    const half = W / 2; gl.setScissorTest(true); gl.setViewport(0, 0, W, H); gl.setScissor(0, 0, W, H); gl.clear();
+    gl.setViewport(0, 0, half, H); gl.setScissor(0, 0, half, H); gl.render(glScene, eyeL);
+    gl.setViewport(half, 0, half, H); gl.setScissor(half, 0, half, H); gl.render(glScene, eyeR); gl.setScissorTest(false);
+    const copyLayer = (src, dst) => { const c = dst.getContext('2d'); c.clearRect(0, 0, dst.width, dst.height); c.drawImage(src, 0, 0, dst.width, dst.height); };
+    copyLayer(env, $('#envR')); copyLayer(fxc, $('#fxR')); copyLayer(hc, $('#handsR'));
+  } else { gl.setViewport(0, 0, W, H); gl.render(glScene, camera); if (!flatO) css.render(scene, camera); }
   if (now - fpsT > 1000){
     fps = frames; frames = 0; fpsT = now;
     $('#dot').classList.toggle('ok', tips.length > 0);
